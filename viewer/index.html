@@ -14,7 +14,7 @@
            border:1px solid #2a3340; border-radius:8px; padding:10px 12px; backdrop-filter:blur(4px); }
     #hud h1 { font-size:13px; margin:0 0 6px; letter-spacing:.04em; cursor:pointer; }
     #hud.collapsed > :not(h1) { display:none; } #hud.collapsed { width:auto; }
-    #hud h2 { font-size:10px; margin:10px 0 4px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
+    #hud h2, .panel h2 { font-size:10px; margin:10px 0 4px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
     .row { display:flex; justify-content:space-between; gap:8px; align-items:center; margin:2px 0; }
     .row b { font-weight:600; font-variant-numeric:tabular-nums; }
     .muted { color:var(--muted); }
@@ -35,6 +35,18 @@
     #legend { position:fixed; right:10px; bottom:10px; background:var(--panel); border:1px solid #2a3340; border-radius:6px; padding:6px 10px; }
     #legend .bar { height:8px; width:150px; background:linear-gradient(90deg,#440154,#3b528b,#21918c,#5ec962,#fde725); border-radius:3px; margin:3px 0; }
     #xr-slot button { position:static !important; width:100% !important; margin:4px 0 !important; }
+    .panel { background:var(--panel); border:1px solid #2a3340; border-radius:8px; padding:10px 12px; backdrop-filter:blur(4px); }
+    #inspect { position:fixed; top:40px; right:10px; width:268px; display:none; }
+    #inspect h3, #racebar h3 { margin:0 0 6px; font-size:13px; }
+    .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
+    .route { margin:3px 0; font-variant-numeric:tabular-nums; } .route b { font-weight:600; }
+    #racebar { position:fixed; top:10px; left:50%; transform:translateX(-50%); min-width:420px; display:none; border-color:#ffd23f; }
+    #racebar table, #score table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+    #racebar td, #score td, #score th { padding:3px 8px; text-align:right; } #racebar td:first-child, #score td:first-child, #score th:first-child { text-align:left; }
+    #score { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); width:560px; display:none; border-color:#ffd23f; padding:16px 18px; }
+    #score h3 { margin:0 0 4px; font-size:15px; } #score th { color:var(--muted); font-weight:500; font-size:11px; }
+    #score td.best { color:var(--ok); font-weight:700; }
+    .keys { color:var(--muted); font-size:11px; margin-top:6px; } kbd { border:1px solid #445; border-bottom-width:2px; border-radius:3px; padding:0 4px; font:11px monospace; }
   </style>
 </head>
 <body>
@@ -93,6 +105,47 @@
   </div>
   <div id="legend"><span class="muted">wind speed</span><div class="bar"></div><span class="muted">0</span><span class="muted" style="float:right">14 m/s</span></div>
   <div id="toasts"></div>
+
+  <div id="inspect" class="panel">
+    <h3 id="i-title">Drone</h3>
+    <div class="row"><span class="muted">status</span> <b id="i-phase">–</b></div>
+    <div class="row"><span class="muted">speed / altitude</span> <b id="i-speed">–</b></div>
+    <div class="row"><span class="muted">wind at drone</span> <b id="i-wind">–</b></div>
+    <div class="row"><span class="muted">headwind / crosswind</span> <b id="i-hc">–</b></div>
+    <div class="row"><span class="muted">energy used</span> <b id="i-energy">–</b></div>
+    <div class="row"><span class="muted">drift mean / max</span> <b id="i-drift">–</b></div>
+    <div class="row"><span class="muted">near-collisions</span> <b id="i-near">–</b></div>
+    <div class="row"><span class="muted">mission time</span> <b id="i-time">–</b></div>
+    <h2>Route from here to its goal</h2>
+    <div class="route" id="i-route-aware"></div>
+    <div class="route" id="i-route-naive"></div>
+    <div class="btns" style="margin-top:8px">
+      <button id="i-pilot">Take control</button> <button id="i-follow">Follow</button> <button id="i-close">Close</button>
+    </div>
+    <div class="keys">Click any drone to inspect it. Take control races you against a naive and a wind-aware autopilot.</div>
+  </div>
+
+  <div id="racebar" class="panel">
+    <h3>Pilot mode · <span id="r-time">0.0 s</span> <span class="muted" style="float:right" id="r-wind"></span></h3>
+    <table><tbody>
+      <tr><td><span class="sw" style="background:#ffd23f"></span>You</td><td id="r-0d">–</td><td id="r-0e">–</td></tr>
+      <tr><td><span class="sw" style="background:#ff9f43"></span>Naive autopilot</td><td id="r-1d">–</td><td id="r-1e">–</td></tr>
+      <tr><td><span class="sw" style="background:#4aa8ff"></span>Wind-aware autopilot</td><td id="r-2d">–</td><td id="r-2e">–</td></tr>
+    </tbody></table>
+    <div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly (camera-relative) · <kbd>E</kbd>/<kbd>Space</kbd> up · <kbd>Q</kbd>/<kbd>C</kbd> down · land in the yellow beam ·
+      <button id="r-end" style="float:right">End race</button></div>
+  </div>
+
+  <div id="score" class="panel">
+    <h3 id="s-title">Race result</h3>
+    <div class="muted" id="s-sub"></div>
+    <table style="margin-top:10px">
+      <thead><tr><th></th><th>time</th><th>energy</th><th>distance</th><th>headwind met</th><th>crosswind met</th></tr></thead>
+      <tbody id="s-body"></tbody>
+    </table>
+    <div class="muted" style="margin-top:8px">Lower is better in every column (green = best). Same start, same goal, same wind, same top speed.</div>
+    <div class="btns" style="margin-top:10px; justify-content:flex-end"><button id="s-keep">Keep trails</button> <button id="s-close">Close</button></div>
+  </div>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

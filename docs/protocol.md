@@ -52,6 +52,10 @@ Every command may carry `"id": <int>`; the reply echoes it.
 | `set_tier` | `tier: "synthetic" \| "fluidx3d" \| "lbmpy"` | swap wind adapter (if available) |
 | `set_slice_z` | `z` | height of the streamed wind slice |
 | `pause` / `resume` | – | freeze / unfreeze stepping |
+| `select_drone` | `drone: int \| null` | inspector: the server sends `inspect` for this drone at 5 Hz (`null` stops) |
+| `take_control` | `drone?` (default: the selected one) | pilot mode: freeze that flying swarm drone and start a race from its position to its goal against a naive and a wind-aware autopilot ghost |
+| `pilot_input` | `stick: [x, y, z]` in [-1, 1], world frame (x east, y north, z up) | the pilot's commanded velocity = stick × cruise speed; send ~20 Hz |
+| `end_race` | – | stop the race now; the scorecard follows on the next tick |
 
 ## JSON messages, server → client
 | `type` | fields |
@@ -62,6 +66,9 @@ Every command may carry `"id": <int>`; the reply echoes it.
 | `layout` | full layout object whenever `layout_version` changes (commit of an edit) |
 | `stats` | ~2 Hz: `tier, routing, step, sim_time, fps_server, snapshot_bytes, wind {mlups, step_ms}, metrics {delivered, mean_delivery_s, energy, drift_mean, near_collisions, active}` |
 | `toast` | `level`, `text` |
+| `inspect` | 5 Hz while a drone is selected: `drone, mission, phase, flying, piloted, routing, pos, speed_ms, altitude_m, wind {speed_ms, headwind_ms, crosswind_ms, vec}, energy, drift_mean_m, drift_max_m, near_collisions, mission_s, goal`; while flying also `path` (waypoints ahead) and `routes {naive, aware}` each `{points, length_m, headwind_ms, crosswind_ms}` (recomputed at most every 3 s) |
+| `race` | every tick during pilot mode: `drone, t, goal, start, racers[3] {who: pilot\|naive\|aware, pos, vel, finished, energy, to_goal_m}, pilot_wind {speed_ms, headwind_ms, crosswind_ms}` |
+| `race_result` | once, when the race ends: `drone, reason, straight_m, rows[3] {who, finished, time_s, energy, distance_m, headwind_ms, crosswind_ms}, trails[3]` (points every 0.25 s), `paths {naive, aware}` |
 
 ## Size budget
 `snapshot_bytes` is logged in `stats`. Budget 1 MB: 1 000 drones = 24 kB + 1 kB, 8 000 tracers = 96 kB,

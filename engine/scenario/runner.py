@@ -29,6 +29,7 @@ from engine.swarm.drones import Drones
 from engine.wind.factory import make_wind
 
 IDLE, OUTBOUND, DELIVERING, RETURNING, DONE = 0, 1, 2, 3, 4
+MIN_RACE_M = 80.0           # pilot mode: the goal must be at least this far (horizontally) for a meaningful race
 NEAR_BIT = 8
 STATS_DT_S = 2.0          # wind snapshot period for the planner's gust statistics
 K_SNAPSHOTS = 10
@@ -90,6 +91,9 @@ class Simulation:
         self._replan_queue: deque = deque()
         self._pending_layout: tuple[Layout, Inflow] | None = None
         self.events: list[dict] = []          # drained by the service (toasts, layout commits)
+        self.race = None                      # pilot mode (engine.scenario.race.Race) while one runs
+        self.frozen: int | None = None        # the swarm drone the pilot took over (paused until the race ends)
+        self._mode_planners: dict[str, tuple[int, GridPlanner]] = {}
         self._init_missions()
         self._spin_up()
 
@@ -175,6 +179,8 @@ class Simulation:
         # dynamics
         self.wind.step(1)
         self.drones.step(dt, self.wind)
+        if self.race is not None:
+            self.race.step(dt, self.wind)                  # same wind state as the swarm this step
         idx = xp.nonzero(self.drones.active)[0]
         self.metrics.update(self.drones, idx)
         self.t += dt
@@ -199,6 +205,8 @@ class Simulation:
                                            self.deliver_t[i], None, self.drones)
 
     def _replan_drone(self, i):
+        if i == self.frozen:
+            return
         pos = to_numpy(self.drones.pos[i]).astype(float)
         goal = self._goal(i)
         if self.replanner is not None:
@@ -212,6 +220,8 @@ class Simulation:
         if self.replanner is None:
             return
         for key, tag, res in self.replanner.collect():
+            if key == self.frozen:
+                continue                                        # paused for pilot mode: replanned on resume
             if tag != self.leg_epoch[key] or self.phase[key] not in (OUTBOUND, RETURNING):
                 continue                                        # stale result: the drone moved on to another leg
             if isinstance(res, np.ndarray):
@@ -276,6 +286,64 @@ class Simulation:
         be reset to the current layout and inflow; it starts at the current simulation time."""
         wind.time_s = self.wind.time_s
         self.wind = wind
+
+    # ------------------------------------------------------------------ inspector / pilot mode
+    def planner_for(self, routing: str) -> GridPlanner:
+        """A planner with `routing`'s weights on the current layout, fed the swarm planner's wind statistics
+        (so both modes see the same wind). Cached per layout version; refreshed on every call."""
+        cached = self._mode_planners.get(routing)
+        if cached is None or cached[0] != self.layout_version:
+            pl = GridPlanner(self.layout, routing_weights(self.sc, routing), v_cruise=self.sc.sim.cruise_ms,
+                             k_snapshots=self.planner.k)
+            self._mode_planners[routing] = (self.layout_version, pl)
+        pl = self._mode_planners[routing][1]
+        pl._snaps = list(self.planner._snaps)
+        pl.refresh()
+        return pl
+
+    def remaining_path(self, i) -> np.ndarray:
+        """Drone i's waypoints still ahead, starting at its position."""
+        wp, n = int(self.drones.wp[i]), int(self.drones.path_len[i])
+        pts = to_numpy(self.drones.path[i, wp:max(n, wp + 1)]).astype(float)
+        return np.vstack([to_numpy(self.drones.pos[i]).astype(float)[None], pts])
+
+    def start_race(self, i: int):
+        """Pilot mode on swarm drone i (must be flying a leg): freeze it, start the 3-drone race to its goal."""
+        from engine.scenario.race import Race
+        if self.race is not None and not self.race.ended:
+            raise ValueError("a race is already running")
+        if self.phase[i] not in (OUTBOUND, RETURNING) or not bool(self.drones.active[i]):
+            raise ValueError("take control of a drone that is flying (outbound or returning)")
+        start = to_numpy(self.drones.pos[i]).astype(float)
+        goal = self._goal(i)
+        if np.linalg.norm(goal[:2] - start[:2]) < MIN_RACE_M:
+            raise ValueError(f"this drone is under {MIN_RACE_M:.0f} m from its goal: pick one that has just taken off")
+        paths = {}
+        for mode in ("naive", "aware"):
+            wps = self.planner_for(mode).plan(start, goal)
+            if wps is None:
+                raise ValueError(f"no {mode} route from this position")
+            paths[mode] = wps
+        self.race = Race(self, i, paths["naive"], paths["aware"])
+        self.frozen = i
+        self.drones.active[i] = False
+        self.drones.vel[i] = 0
+        self._race_t0 = self.t
+        return self.race
+
+    def end_race(self) -> dict | None:
+        """Finish the race (if any), resume the frozen drone, return the scorecard."""
+        race = self.race
+        if race is None:
+            return None
+        race.quit()
+        result = race.result()
+        i, self.race, self.frozen = race.drone, None, None
+        if self.phase[i] in (OUTBOUND, RETURNING):
+            self.start_t[i] += self.t - self._race_t0          # the paused time does not count as mission time
+            self.drones.active[i] = True
+            self._replan_drone(i)
+        return result
 
     def set_routing(self, routing: str) -> None:
         assert routing in ("naive", "aware")

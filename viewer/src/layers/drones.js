@@ -9,7 +9,7 @@ const SCALE = 4.0;             // drones are drawn 4x life size so they are visi
 const STATE_COLORS = ['#8b98a8', '#4aa8ff', '#3ddc84', '#ffb340', '#4a5360'].map((c) => new THREE.Color(c));
 const NEAR_COLOR = new THREE.Color('#ff3b3b');
 
-function detailedGeometry() {
+export function detailedGeometry() {
   const parts = [new THREE.BoxGeometry(0.7, 0.25, 0.7)];
   for (const ry of [Math.PI / 4, -Math.PI / 4]) {
     const arm = new THREE.BoxGeometry(2.0, 0.08, 0.14); arm.rotateY(ry); parts.push(arm);
@@ -39,6 +39,7 @@ export class Drones {
     this._p = new THREE.Vector3(); this._s = new THREE.Vector3(SCALE, SCALE, SCALE);
     this._yAxis = new THREE.Vector3(0, 1, 0); this._xAxis = new THREE.Vector3(1, 0, 0);
     this.counts = { near: 0, far: 0 };
+    this.hidden = -1;             // a drone index not to draw (the swarm drone a pilot took over)
   }
 
   // snap: decoded snapshot; ageS: seconds since it arrived (dead-reckoning with the sent velocity).
@@ -49,6 +50,7 @@ export class Drones {
     let nn = 0, nf = 0;
     const blink = Math.floor(nowS * 8) % 2 === 0;
     for (let i = 0; i < n; i++) {
+      if (i === this.hidden) continue;
       const o = i * 6, st = snap.droneState[i], phase = st & 7;
       const [px, py, pz] = simToThree(snap.dronePV[o] + snap.dronePV[o + 3] * a, snap.dronePV[o + 1] + snap.dronePV[o + 4] * a,
                                        snap.dronePV[o + 2] + snap.dronePV[o + 5] * a);

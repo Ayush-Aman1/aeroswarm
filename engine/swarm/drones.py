@@ -21,8 +21,9 @@ REACH_FINAL_M = 3.0
 
 class Drones:
     def __init__(self, n: int, bounds_m, params: SimSettings | None = None, max_wp: int = 160,
-                 use_grid: bool = True, use_kernel: bool | None = None):
+                 use_grid: bool = True, use_kernel: bool | None = None, separation: bool = True):
         self.n = n
+        self.separation = separation              # False: drones ignore each other (pilot-mode race)
         self.p = params or SimSettings()
         self.bounds_m = tuple(bounds_m)
         self.max_wp = max_wp
@@ -42,6 +43,11 @@ class Drones:
         self.near_count = xp.zeros(n, xp.int32)   # near-collision events per drone
         self.near_events = 0                      # total (each pair counted once per encounter)
         self._prev_near_keys = xp.zeros(0, xp.int64)
+        # manual (pilot) steering: a commanded velocity replaces the waypoint controller; thrust limit and wind
+        # drag still apply, so a piloted drone feels the same wind as the autopilots
+        self.manual = xp.zeros(n, bool)
+        self.manual_vel = xp.zeros((n, 3), f)
+        self._n_manual = 0
 
     # ------------------------------------------------------------------ control surface
     def set_path(self, idx, waypoints) -> None:
@@ -59,6 +65,17 @@ class Drones:
     def replace_path_keep_progress(self, idx, waypoints) -> None:
         """Swap in a new path (e.g. after replanning) atomically; restart at its first waypoint."""
         self.set_path(idx, waypoints)
+
+    def set_manual(self, i: int, on: bool) -> None:
+        """Hand drone i to a pilot (commanded velocity via `steer`) or back to its waypoints."""
+        if bool(self.manual[i]) != on:
+            self._n_manual += 1 if on else -1
+        self.manual[i] = on
+        self.manual_vel[i] = 0
+
+    def steer(self, i: int, vel) -> None:
+        """Commanded velocity [3] m/s for a piloted drone (world frame: x east, y north, z up)."""
+        self.manual_vel[i] = xp.asarray(np.asarray(vel, np.float32))
 
     def place(self, idx, pos) -> None:
         self.pos[idx] = xp.asarray(np.asarray(pos, np.float32))
@@ -111,8 +128,16 @@ class Drones:
         arrived = last & (dist < REACH_FINAL_M)
         unit = to / xp.maximum(dist, 1e-6)[:, None]
         speed_cmd = xp.where(last, xp.minimum(pr.cruise_ms, K_POS * dist), pr.cruise_ms)
-        a_cmd = K_VEL * (unit * speed_cmd[:, None] - v)
-        a_sep, near, near_keys = self._separation(p)
+        v_des = unit * speed_cmd[:, None]
+        if self._n_manual:                            # host-side count: no GPU sync when nobody is piloting
+            man = self.manual[idx]
+            v_des = xp.where(man[:, None], self.manual_vel[idx], v_des)
+            arrived = arrived & ~man                  # a piloted drone's arrival is judged by its owner (the race)
+        a_cmd = K_VEL * (v_des - v)
+        if self.separation:
+            a_sep, near, near_keys = self._separation(p)
+        else:
+            a_sep, near, near_keys = xp.zeros((m, 3), xp.float32), xp.zeros(m, bool), xp.zeros(0, xp.int64)
         thrust = a_cmd + a_sep
         tn = xp.linalg.norm(thrust, axis=1)
         thrust = thrust * xp.minimum(1.0, pr.thrust_max / xp.maximum(tn, 1e-9))[:, None]

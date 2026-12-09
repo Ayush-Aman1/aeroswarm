@@ -7,6 +7,7 @@ import { Tracers } from './layers/tracers.js';
 import { WindSlice } from './layers/slice.js';
 import { Editor } from './editor.js';
 import { setupXR } from './xr.js';
+import { setupPilot } from './pilot.js';
 import { toast, setConn, setBanner, updateHud, fillSelect } from './hud.js';
 
 const $ = (id) => document.getElementById(id);
@@ -30,6 +31,7 @@ let slice = null;
 scene.add(drones.group, tracers.group);
 
 let hello = null, snap = null, snapAt = 0, stats = null, snapCount = 0;
+let pilot = null;
 const viewFps = { v: 60, last: performance.now() };
 
 const net = new Net({
@@ -40,6 +42,7 @@ const net = new Net({
     else if (m.type === 'layout') { world.setLayout(m); hello.layout = m; hello.inflow = m.inflow; editor.settled(); setBanner(false); }
     else if (m.type === 'settling') setBanner(m.pending);
     else if (m.type === 'toast') toast(m.text, m.level);
+    else pilot?.onMessage(m, performance.now() / 1000);       // inspect / race / race_result
   },
   onSnapshot: (s) => {
     snap = s; snapAt = performance.now() / 1000; snapCount++;
@@ -50,9 +53,11 @@ const net = new Net({
 const editor = new Editor({ camera, dom: canvas, scene, world, orbit, net, toast, onPending: (p) => { setBanner(p); } });
 const xr = setupXR({ renderer, scene, camera, world, drones, net, toast, getSnapshot: () => snap, slot: $('xr-slot'),
                      onRide: (i) => toast(`riding drone ${i}`, 'info', 1500) });
+pilot = setupPilot({ scene, camera, orbit, canvas, net, drones, editor, toast, getSnapshot: () => snap });
 
 function onHello(h) {
   hello = h;
+  pilot?.onHello();
   world.setHello(h);
   const [ax, ay] = h.layout.area_m;
   if (slice) scene.remove(slice.mesh);
@@ -110,6 +115,7 @@ renderer.setAnimationLoop(() => {
   xr.update(dt, now / 1000, age);
   const camPos = new THREE.Vector3(); camera.getWorldPosition(camPos);
   drones.update(snap, age, camPos, now / 1000);
+  pilot.frame(now / 1000, age);
   if (!xr.state.inXR) orbit.update();
   renderer.render(scene, camera);
   hudT += dt;
@@ -120,7 +126,7 @@ $('hud').querySelector('h1').onclick = () => $('hud').classList.toggle('collapse
 
 // debugging / headless checks
 window.__aeroswarm = {
-  get snapshots() { return snapCount; }, get fps() { return viewFps.v; }, get hello() { return hello; },
+  get snapshots() { return snapCount; }, get snap() { return snap; }, get fps() { return viewFps.v; }, get hello() { return hello; },
   get lod() { return drones.counts; }, get stats() { return stats; },
-  get info() { return renderer.info.render; }, world, editor, net, xr, camera, orbit, drones,
+  get info() { return renderer.info.render; }, world, editor, net, xr, camera, orbit, drones, get pilot() { return pilot; },
 };

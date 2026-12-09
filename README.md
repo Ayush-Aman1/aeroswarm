@@ -22,6 +22,21 @@ Headless run + comparison: `python -m engine.scenario.runner scenarios/block_sma
 
 **NVIDIA Windows laptop** (CUDA, FluidX3D, lbmpy on GPU, XR): follow `HANDOFF_WINDOWS.md`; paste `prompts/WINDOWS_AGENT_PROMPT.md` into your coding agent.
 
+## Inspector and pilot mode (demo)
+* **Click any drone** (not in edit mode): a live card shows its status, speed, altitude, the wind at the drone split
+  into headwind / crosswind, energy used, drift and mission time, and draws **both routes** to its goal (orange =
+  naive, blue = wind-aware; the mode in use is solid) with their length and mean headwind / crosswind.
+  **Follow** keeps the camera on it.
+* **Take control** (on a flying drone) starts a race from its position to its goal: **you** (yellow) against a
+  **naive** and a **wind-aware autopilot** ghost, in the same wind, with the same top speed. Fly with
+  `W A S D` (relative to the camera), `E`/`Space` up, `Q`/`C` down; land in the yellow beam (dashed line = way to
+  the goal). The **scorecard** compares time, energy, distance flown and the headwind / crosswind each met; the
+  three trails stay drawn. The swarm drone you took over waits and resumes its mission afterwards.
+* Code: `engine/scenario/race.py`, `service/server.py` (`select_drone`, `take_control`, `pilot_input`, `end_race`),
+  `viewer/src/pilot.js`, `viewer/src/layers/overlays.js`; protocol in `docs/protocol.md`; tests `tests/test_p13_pilot.py`.
+* Building edits on Tier 2 switch the wind to Tier 3 automatically (the precomputed CFD only exists for the stored
+  layouts), so the wind always matches the city on screen.
+
 ## Architecture
 
 ```mermaid

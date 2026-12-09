@@ -54,6 +54,9 @@ class Service:
         self._last_snapshot_bytes = 0
         self._next_stats = 0.0
         self.tier = wind_name
+        self.selected: int | None = None          # inspector: the drone the viewer clicked
+        self._inspect_next = 0.0
+        self._routes_cache: tuple[float, tuple, dict] | None = None
         self._load(scenario, wind_name, seed)
 
     # ---------------------------------------------------------------- engine lifecycle
@@ -68,6 +71,7 @@ class Service:
             log.warning("lbmpy on CPU: coarse %.0f m grid (use the NVIDIA laptop for the 2 m grid)", cfg["dx_m"])
         self.sim = Simulation(scenario, wind_name=wind_name, seed=seed, continuous=True, async_planner=True,
                               wind_cfg=cfg)
+        self.selected, self._routes_cache = None, None
         self.tier = wind_name
         self.tracers = Tracers(self.n_tracers, self.sim.layout.bounds_m, seed=scenario.seed)
         self.tracers.set_direction(self.sim.inflow.direction_deg)
@@ -115,6 +119,75 @@ class Service:
                 "metrics": sim.live_metrics(), "paused": self.paused, "layout_version": sim.layout_version,
                 "inflow": sim.inflow.to_dict()}
 
+    # ---------------------------------------------------------------- inspector / pilot mode
+    def live_messages(self, now: float) -> list[dict]:
+        """JSON side-channel per tick: race state (every tick while racing), race result (once), and the
+        inspector card for the selected drone (5 Hz). The binary snapshot format is unchanged."""
+        out = []
+        race = self.sim.race
+        if race is not None:
+            out.append(race.state())
+            if race.ended:
+                out.append(self.sim.end_race())
+                self.sim.events.append({"type": "toast", "level": "info", "text": "Race over: scorecard ready"})
+        if self.selected is not None and now >= self._inspect_next:
+            self._inspect_next = now + 0.2
+            msg = self.inspect_message()
+            if msg is not None:
+                out.append(msg)
+        return out
+
+    def _routes_for(self, i: int) -> dict:
+        """Both modes' routes from drone i's position to its goal + their length / mean head- and crosswind.
+        Recomputed at most every 3 s or when the drone's leg or the layout changes."""
+        from engine.scenario.race import route_stats
+        sim = self.sim
+        key = (i, int(sim.leg_epoch[i]), sim.layout_version)
+        if self._routes_cache and self._routes_cache[1] == key and time.perf_counter() - self._routes_cache[0] < 3.0:
+            return self._routes_cache[2]
+        start = to_numpy(sim.drones.pos[i]).astype(float)
+        goal = sim._goal(i)
+        routes = {}
+        for mode in ("naive", "aware"):
+            wps = sim.planner_for(mode).plan(start, goal)
+            if wps is None:
+                continue
+            pts = np.vstack([start[None], np.asarray(wps, float)])
+            routes[mode] = {"points": np.round(pts, 1).tolist(), **{k: round(v, 2) for k, v in route_stats(sim.wind, pts).items()}}
+        self._routes_cache = (time.perf_counter(), key, routes)
+        return routes
+
+    def inspect_message(self) -> dict | None:
+        from engine.scenario.race import wind_components
+        from engine.scenario.runner import DELIVERING, DONE, IDLE, OUTBOUND, RETURNING
+        sim, i = self.sim, self.selected
+        if i is None or not 0 <= i < sim.n:
+            return None
+        names = {IDLE: "waiting at depot", OUTBOUND: "flying to target", DELIVERING: "delivering",
+                 RETURNING: "returning to depot", DONE: "done"}
+        ph = int(sim.phase[i])
+        pos = to_numpy(sim.drones.pos[i]).astype(float)
+        vel = to_numpy(sim.drones.vel[i]).astype(float)
+        u = to_numpy(sim.wind.sample(pos[None].astype(np.float32))).astype(float)
+        head, cross, _ = wind_components(u, vel[None])
+        flying = ph in (OUTBOUND, RETURNING) and bool(sim.drones.active[i])
+        drift_mean, drift_max = sim.metrics.drift_of(i)
+        msg = {"type": "inspect", "drone": i, "mission": sim.sc.missions[i].id, "phase": names.get(ph, "?"),
+               "flying": flying, "piloted": sim.frozen == i, "routing": sim.routing,
+               "pos": pos.round(1).tolist(), "speed_ms": round(float(np.linalg.norm(vel)), 2),
+               "altitude_m": round(float(pos[2]), 1),
+               "wind": {"speed_ms": round(float(np.linalg.norm(u[0])), 2), "headwind_ms": round(float(head[0]), 2),
+                        "crosswind_ms": round(float(cross[0]), 2), "vec": u[0].round(2).tolist()},
+               "energy": round(float(to_numpy(sim.drones.energy[i])), 1),
+               "drift_mean_m": round(drift_mean, 2), "drift_max_m": round(drift_max, 2),
+               "near_collisions": int(to_numpy(sim.drones.near_count[i])),
+               "mission_s": round(float(sim.t - sim.start_t[i]), 1) if ph not in (IDLE, DONE) else None,
+               "goal": np.asarray(sim._goal(i), float).round(1).tolist()}
+        if flying:
+            msg["path"] = np.round(sim.remaining_path(i), 1).tolist()
+            msg["routes"] = self._routes_for(i)
+        return msg
+
     async def run(self) -> None:
         period = 1.0 / self.tick_hz
         nxt = time.perf_counter()
@@ -134,6 +207,8 @@ class Service:
                 if now >= self._next_stats:
                     self._next_stats = now + 0.5
                     await self._broadcast_json(self.stats_message())
+                for msg in self.live_messages(now):
+                    await self._broadcast_json(msg)
             nxt += period
             await asyncio.sleep(max(0.0, nxt - time.perf_counter()))
             if time.perf_counter() - nxt > 1.0:
@@ -223,6 +298,40 @@ class Service:
                                     "Edited city has no precomputed CFD field: switched to Tier 3 (instant wind)"})
             log.info("edit left the Tier 2 presets: wind hot-swapped to synthetic")
         self.sim.begin_layout_change(new_layout, self.sim.inflow)
+
+    def _cmd_select_drone(self, m):
+        d = m.get("drone")
+        if d is None:
+            self.selected = None
+            return
+        d = int(d)
+        if not 0 <= d < self.sim.n:
+            return f"no drone {d}"
+        self.selected, self._inspect_next = d, 0.0
+
+    def _cmd_take_control(self, m):
+        d = int(m.get("drone", self.selected if self.selected is not None else -1))
+        if not 0 <= d < self.sim.n:
+            return "select a drone first"
+        if self.sim.settling:
+            return "wind is still settling"
+        try:
+            self.sim.start_race(d)
+        except ValueError as exc:
+            return str(exc)
+        self.selected = d
+
+    def _cmd_pilot_input(self, m):
+        race = self.sim.race
+        if race is None or race.ended:
+            return "no race running"
+        race.input(m["stick"])
+
+    def _cmd_end_race(self, m):
+        race = self.sim.race
+        if race is None:
+            return "no race running"
+        race.quit()                    # the run loop sends the scorecard and resumes the drone on its next tick
 
     def _cmd_set_tier(self, m):
         tier = m.get("tier")
