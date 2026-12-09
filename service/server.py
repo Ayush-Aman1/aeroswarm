@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -37,6 +38,9 @@ def available_tiers(field_dir: Path | None = None) -> list[str]:
     return _a(field_dir)
 
 
+ROUTES_REFRESH_S = 5.0     # inspector: re-plan the selected drone's two routes at most this often
+
+
 class Service:
     def __init__(self, scenario: Scenario, wind_name: str = "synthetic", n_tracers: int = 8000,
                  tick_hz: float = 20.0, scenarios_dir: Path | None = None, slice_z: float = 30.0,
@@ -57,6 +61,8 @@ class Service:
         self.selected: int | None = None          # inspector: the drone the viewer clicked
         self._inspect_next = 0.0
         self._routes_cache: tuple[float, tuple, dict] | None = None
+        self._routes_future = None
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="inspector-routes")
         self._load(scenario, wind_name, seed)
 
     # ---------------------------------------------------------------- engine lifecycle
@@ -137,25 +143,43 @@ class Service:
                 out.append(msg)
         return out
 
-    def _routes_for(self, i: int) -> dict:
-        """Both modes' routes from drone i's position to its goal + their length / mean head- and crosswind.
-        Recomputed at most every 3 s or when the drone's leg or the layout changes."""
-        from engine.scenario.race import route_stats
-        sim = self.sim
-        key = (i, int(sim.leg_epoch[i]), sim.layout_version)
-        if self._routes_cache and self._routes_cache[1] == key and time.perf_counter() - self._routes_cache[0] < 3.0:
-            return self._routes_cache[2]
-        start = to_numpy(sim.drones.pos[i]).astype(float)
-        goal = sim._goal(i)
-        routes = {}
+    @staticmethod
+    def _plan_routes(sim, key, start, goal) -> tuple:
+        """Worker thread: A* for both modes (numpy + pure Python, no wind queries, no GPU). The wind statistics
+        along each route are computed on the event loop when the result is collected (_routes_for)."""
+        out = {}
         for mode in ("naive", "aware"):
             wps = sim.planner_for(mode).plan(start, goal)
-            if wps is None:
-                continue
-            pts = np.vstack([start[None], np.asarray(wps, float)])
-            routes[mode] = {"points": np.round(pts, 1).tolist(), **{k: round(v, 2) for k, v in route_stats(sim.wind, pts).items()}}
-        self._routes_cache = (time.perf_counter(), key, routes)
-        return routes
+            if wps is not None:
+                out[mode] = np.vstack([start[None], np.asarray(wps, float)])
+        return sim, key, out
+
+    def _routes_for(self, i: int) -> dict:
+        """Both modes' routes from drone i's position to its goal + their length / mean head- and crosswind.
+        Planned on a worker thread (re-planning on the event loop froze the 20 Hz loop for ~120 ms), refreshed when
+        the drone's leg or the layout changes, or every ROUTES_REFRESH_S; until a result is ready the last routes
+        for this drone are shown (an empty dict for a newly selected drone: the viewer says 'computing')."""
+        from engine.scenario.race import route_stats
+        sim, now = self.sim, time.perf_counter()
+        key = (i, int(sim.leg_epoch[i]), sim.layout_version)
+        fut = self._routes_future
+        if fut is not None and fut.done():
+            self._routes_future = None
+            try:
+                fsim, fkey, raw = fut.result()
+            except Exception:  # noqa: BLE001 - a failed background plan must not stop the service
+                log.exception("route planning for the inspector failed")
+                fsim, fkey, raw = None, None, {}
+            if fsim is sim and fkey[0] == i and fkey[2] == sim.layout_version:
+                routes = {m: {"points": np.round(p, 1).tolist(),
+                              **{k: round(v, 2) for k, v in route_stats(sim.wind, p).items()}} for m, p in raw.items()}
+                self._routes_cache = (now, fkey, routes)
+        cache = self._routes_cache
+        fresh = cache is not None and cache[1] == key and now - cache[0] < ROUTES_REFRESH_S
+        if not fresh and self._routes_future is None:
+            start = to_numpy(sim.drones.pos[i]).astype(float)
+            self._routes_future = self._pool.submit(self._plan_routes, sim, key, start, np.asarray(sim._goal(i), float))
+        return cache[2] if cache is not None and cache[1][0] == i else {}
 
     def inspect_message(self) -> dict | None:
         from engine.scenario.race import wind_components

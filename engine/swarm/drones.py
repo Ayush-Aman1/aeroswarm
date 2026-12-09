@@ -48,6 +48,7 @@ class Drones:
         self.manual = xp.zeros(n, bool)
         self.manual_vel = xp.zeros((n, 3), f)
         self._n_manual = 0
+        self.u_last = xp.zeros((n, 3), f)        # wind each drone sampled in its last step (reused by the race)
 
     # ------------------------------------------------------------------ control surface
     def set_path(self, idx, waypoints) -> None:
@@ -142,6 +143,7 @@ class Drones:
         tn = xp.linalg.norm(thrust, axis=1)
         thrust = thrust * xp.minimum(1.0, pr.thrust_max / xp.maximum(tn, 1e-9))[:, None]
         u = wind.sample(p)
+        self.u_last[idx] = u
         acc = thrust + pr.wind_drag * (u - v)
         v = v + acc * dt                       # semi-implicit Euler: velocity first,
         p = p + v * dt                         # then position with the new velocity

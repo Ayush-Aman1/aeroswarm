@@ -100,6 +100,9 @@ def test_inspect_message_for_a_flying_drone():
     i = first_flying(svc)
     assert svc.handle({"cmd": "select_drone", "drone": i})["ok"]
     m = svc.inspect_message()
+    assert m["routes"] == {}                       # planned on the worker thread: not blocking the tick
+    svc._routes_future.result(timeout=30)
+    m = svc.inspect_message()
     assert m["drone"] == i and m["flying"] and m["phase"] == "flying to target"
     assert set(m["wind"]) >= {"speed_ms", "headwind_ms", "crosswind_ms"}
     assert set(m["routes"]) == {"naive", "aware"}

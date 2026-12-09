@@ -92,6 +92,7 @@ class Race:
         self.ended = False
         self.reason = ""
         self.straight_m = float(np.linalg.norm(self.goal - self.start))
+        self._u_pilot = np.zeros(3)
 
     # ------------------------------------------------------------------ control
     def input(self, stick) -> None:
@@ -117,7 +118,10 @@ class Race:
         vel = to_numpy(self.drones.vel).astype(float)
         racing = np.array([f is None for f in self.finish])
         self.distance[racing] += np.linalg.norm(pos - prev, axis=1)[racing]
-        u = to_numpy(wind.sample(pos.astype(np.float32))).astype(float)
+        # the wind each racer met this step = what its physics step already sampled (no extra wind query:
+        # on Tier 3 every query costs ~3 ms whatever the number of points)
+        u = to_numpy(self.drones.u_last).astype(float)
+        self._u_pilot = u[0].copy()
         head, cross, moving = wind_components(u, vel)
         m = racing & moving
         self.head_sum[m] += head[m] * dt
@@ -153,7 +157,7 @@ class Race:
         pos = to_numpy(self.drones.pos).astype(float)
         vel = to_numpy(self.drones.vel).astype(float)
         energy = to_numpy(self.drones.energy).astype(float)
-        u = to_numpy(self.sim.wind.sample(pos[:1].astype(np.float32))).astype(float)
+        u = self._u_pilot[None]                                    # sampled by the last step, not re-queried
         head, cross, _ = wind_components(u, vel[:1])
         return {"type": "race", "drone": self.drone, "t": round(self.t, 2), "goal": self.goal.round(1).tolist(),
                 "start": self.start.round(1).tolist(),

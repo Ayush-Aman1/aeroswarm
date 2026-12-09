@@ -92,7 +92,7 @@ export function setupPilot({ scene, camera, orbit, canvas, net, drones, editor, 
       const label = mode === 'aware' ? 'wind-aware' : 'naive';
       const cur = mode === m.routing ? ' (in use)' : '';
       el.innerHTML = r ? `<span class="sw" style="background:${COLORS[mode]}"></span><b>${label}${cur}</b> ${r.length_m.toFixed(0)} m · head ${r.headwind_ms.toFixed(1)} · cross ${r.crosswind_ms.toFixed(1)} m/s`
-                       : `<span class="sw" style="background:${COLORS[mode]}"></span>${label}: ${m.flying ? 'no route' : 'shown while flying'}`;
+                       : `<span class="sw" style="background:${COLORS[mode]}"></span>${label}: ${m.flying ? 'computing…' : 'shown while flying'}`;
     }
     $('i-pilot').disabled = !m.flying || st.racing;
     routes.set(m.flying ? m.routes : null, m.routing);
