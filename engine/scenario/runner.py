@@ -271,6 +271,12 @@ class Simulation:
     def settling(self) -> bool:
         return self._pending_layout is not None
 
+    def swap_wind(self, wind) -> None:
+        """Replace the wind source in place (drones, missions and metrics carry on). The new source must already
+        be reset to the current layout and inflow; it starts at the current simulation time."""
+        wind.time_s = self.wind.time_s
+        self.wind = wind
+
     def set_routing(self, routing: str) -> None:
         assert routing in ("naive", "aware")
         self.routing = routing

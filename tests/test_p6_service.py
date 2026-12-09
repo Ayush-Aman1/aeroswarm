@@ -221,3 +221,59 @@ def test_deterministic_tracers():
             w.step(1); tr.step(w, 0.05)
         out.append(tr.pos.copy())
     np.testing.assert_array_equal(out[0], out[1])
+
+
+def _tier2_service():
+    from engine.wind.fluidx3d_field import FluidX3DField
+    if not FluidX3DField.available():
+        pytest.skip("no Tier 2 fields in data/fields")
+    sc = load_scenario(ROOT / "scenarios/block_small.json")
+    return Service(sc, "fluidx3d", n_tracers=200, tick_hz=200.0)
+
+
+def _settle(svc, n=400):
+    for _ in range(n):
+        svc.tick()
+        if not svc.sim.settling:
+            return
+
+
+def test_tier2_edit_switches_to_live_wind_and_masks_the_moved_building():
+    """An edit that leaves every precomputed layout must not keep the stale CFD field: the wind hot-swaps to
+    Tier 3 (same simulation, drones keep flying), and the moved building blocks the wind where it now stands."""
+    from engine.backend import to_numpy
+    svc = _tier2_service()
+    for _ in range(40):
+        svc.tick()
+    step_before = svc.sim.step_count
+    b = [x for x in svc.sim.layout.buildings if x.id == 3][0]
+    ack = svc.handle({"cmd": "edit_building", "id": 1,
+                      "building": dict(id=b.id, x=b.x + 10, y=b.y, w=b.w, d=b.d, h=b.h)})
+    assert ack["ok"], ack
+    assert svc.tier == "synthetic" and svc.sim.wind.name == "synthetic"
+    assert any(e["type"] == "toast" for e in svc.sim.events)
+    _settle(svc)
+    assert svc.sim.layout_version == 1 and svc.sim.step_count > step_before     # same simulation, not reloaded
+    w = svc.sim.wind
+    inside_new = np.array([[b.x + b.w + 5, b.y + b.d / 2, 10.0]])
+    vacated = np.array([[b.x + 5, b.y + b.d / 2, 10.0]])
+    assert np.linalg.norm(to_numpy(w.sample(inside_new))) == 0.0
+    assert np.linalg.norm(to_numpy(w.sample(vacated))) > 1.0
+    svc.sim.close()
+
+
+def test_tier2_mask_follows_the_simulated_layout():
+    """FluidX3DField zeroes wind inside the buildings of the layout it was given, not the preset's."""
+    import dataclasses as dc
+    from engine.backend import to_numpy
+    from engine.wind.fluidx3d_field import FluidX3DField
+    if not FluidX3DField.available():
+        pytest.skip("no Tier 2 fields in data/fields")
+    sc = load_scenario(ROOT / "scenarios/block_small.json")
+    b = sc.layout.buildings[3]
+    moved = dc.replace(sc.layout, buildings=tuple(dc.replace(x, x=x.x + 10) if x.id == b.id else x
+                                                  for x in sc.layout.buildings))
+    w = FluidX3DField()
+    w.reset(moved, sc.inflow)
+    assert not w.covers(moved) and w.covers(sc.layout)
+    assert np.linalg.norm(to_numpy(w.sample(np.array([[b.x + b.w + 5, b.y + b.d / 2, 10.0]])))) == 0.0

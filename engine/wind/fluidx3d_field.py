@@ -121,8 +121,9 @@ class FluidX3DField(WindSourceBase):
         self.meta, self._frames = st["meta"], st["frames"]
         self.active_preset, self.active_dir_deg, self.preset_distance_m = st["preset"], st["theta"], st["distance"]
         self.layout, self.inflow = st["layout"], st["inflow"]
-        preset_layout = layout_from_dict(self.meta["layout"])
-        self._bparams = np.array([[b.x, b.y, b.w, b.d, b.h] for b in preset_layout.buildings], float).reshape(-1, 5)
+        # Zero wind inside the buildings of the layout actually being simulated (an edited layout may differ from
+        # the preset whose field is loaded; the preset's own buildings are already ~0 inside the CFD data).
+        self._bparams = np.array([[b.x, b.y, b.w, b.d, b.h] for b in st["layout"].buildings], float).reshape(-1, 5)
         self._cache.clear()
         shape = self.meta["shape"]
         self._shape = np.array(shape[:3], float)
@@ -130,6 +131,10 @@ class FluidX3DField(WindSourceBase):
         self._zmax = float(self.meta["zmax_m"])
         self._period = self.meta["n_frames"] * float(self.meta["frame_dt_s"])
         self.time_s = 0.0
+
+    def covers(self, layout: Layout, tol_m: float = 0.5) -> bool:
+        """True when a stored CFD field exists for this exact building layout (within tol_m of geometry)."""
+        return self._choose(layout, self.inflow or Inflow(8.0, 0.0, 0.5))[3] <= tol_m
 
     def reset(self, layout: Layout, inflow: Inflow) -> None:
         self._install(self._load(layout, inflow))

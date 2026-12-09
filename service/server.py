@@ -22,6 +22,7 @@ from engine.protocol import Snapshot, pack_snapshot
 from engine.scenario.runner import Simulation
 from engine.scenario.schema import (Building, Inflow, SchemaError, Scenario, inflow_from_dict, load_scenario,
                                     scenario_from_dict)
+from engine.wind.factory import make_wind
 from service.edit import validate_edit
 from service.tracers import Tracers
 
@@ -161,7 +162,7 @@ class Service:
                 lay = {**self.sim.layout.to_dict(), "version": self.sim.layout_version}
                 self.tracers.set_direction(self.sim.inflow.direction_deg)
                 await self._broadcast_json({"type": "layout", **lay, "inflow": self.sim.inflow.to_dict()})
-            elif e["type"] == "settling":
+            elif e["type"] in ("settling", "toast"):
                 await self._broadcast_json(e)
 
     # ---------------------------------------------------------------- commands
@@ -212,6 +213,15 @@ class Service:
         ok, reason, new_layout = validate_edit(self.sim, new)
         if not ok:
             return reason
+        if self.tier == "fluidx3d" and not self.sim.wind.covers(new_layout):
+            # Tier 2 only has precomputed CFD for the stored layouts: keeping its field after an edit would show
+            # the old buildings' wakes. Hot-swap to Tier 3 (instant analytic wind) without restarting the swarm.
+            self.sim.swap_wind(make_wind("synthetic", self.sim.layout, self.sim.inflow, self.sim.dt))
+            self.tier = "synthetic"
+            self.tracers.set_direction(self.sim.inflow.direction_deg)
+            self.sim.events.append({"type": "toast", "level": "info", "text":
+                                    "Edited city has no precomputed CFD field: switched to Tier 3 (instant wind)"})
+            log.info("edit left the Tier 2 presets: wind hot-swapped to synthetic")
         self.sim.begin_layout_change(new_layout, self.sim.inflow)
 
     def _cmd_set_tier(self, m):
