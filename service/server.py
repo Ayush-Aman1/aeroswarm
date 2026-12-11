@@ -412,7 +412,9 @@ def make_app(service: Service, start_loop: bool = True) -> web.Application:
     async def index(request):
         f = dist / "index.html"
         if f.exists():
-            return web.FileResponse(f)
+            # no-cache: the browser must revalidate the page every time, so a rebuilt viewer (new hashed asset names,
+            # e.g. after switching branches) is picked up on a normal reload instead of a stale cached copy
+            return web.FileResponse(f, headers={"Cache-Control": "no-cache"})
         return web.Response(text="AeroSwarm service is running, but viewer/dist is missing. Build it with: "
                                  "cd viewer && npm ci && npm run build", content_type="text/plain")
 

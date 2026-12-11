@@ -293,3 +293,18 @@ def test_process_alive_tracks_a_real_process_without_killing_it():
     finally:
         child.kill(); child.wait()
     assert not process_alive(child.pid)
+
+
+def test_index_page_is_never_served_stale():
+    """index.html must be revalidated on every load (Cache-Control: no-cache): after a rebuild or a branch switch
+    the hashed asset names change, and a cached old page would keep loading the old viewer."""
+    if not (ROOT / "viewer/dist/index.html").exists():
+        pytest.skip("viewer/dist not built")
+    svc = make_service()
+
+    async def body(client, ws, hello):
+        r = await client.get("/")
+        return r.status, r.headers.get("Cache-Control")
+    status, cc = run(session(svc, body))
+    assert status == 200 and cc == "no-cache"
+    svc.sim.close()
