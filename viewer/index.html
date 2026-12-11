@@ -9,7 +9,9 @@
     :root { --bg:#0e1116; --panel:rgba(18,22,30,.86); --fg:#e6edf3; --muted:#8b98a8; --acc:#4aa8ff; --bad:#ff5d5d; --ok:#3ddc84; }
     * { box-sizing: border-box; }
     html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:12px/1.4 system-ui, sans-serif; overflow:hidden; }
-    canvas#view { position:fixed; inset:0; width:100%; height:100%; display:block; }
+    canvas#view { position:fixed; inset:0; width:100%; height:100%; display:block; z-index:0; }
+    /* panels always above the 3D view: after a VR session the emulator re-appends the canvas at the end of <body> */
+    #hud, #legend, #conn, #banner, #toasts, .panel { z-index:10; }
     #hud { position:fixed; top:10px; left:10px; width:262px; max-height:calc(100% - 20px); overflow:auto; background:var(--panel);
            border:1px solid #2a3340; border-radius:8px; padding:10px 12px; backdrop-filter:blur(4px); }
     #hud h1 { font-size:13px; margin:0 0 6px; letter-spacing:.04em; cursor:pointer; }

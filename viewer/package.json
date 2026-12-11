@@ -10,6 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@iwer/devui": "2.9.2",
+    "iwer": "2.9.2",
     "three": "0.186.1"
   },
   "devDependencies": {

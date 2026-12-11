@@ -34,6 +34,8 @@ Headless run + comparison: `python -m engine.scenario.runner scenarios/block_sma
   three trails stay drawn. The swarm drone you took over waits and resumes its mission afterwards.
 * Code: `engine/scenario/race.py`, `service/server.py` (`select_drone`, `take_control`, `pilot_input`, `end_race`),
   `viewer/src/pilot.js`, `viewer/src/layers/overlays.js`; protocol in `docs/protocol.md`; tests `tests/test_p13_pilot.py`.
+* **VR without a headset:** the viewer includes Meta's WebXR emulator (IWER + DevUI). With no headset it emulates a
+  Quest 3, so ENTER VR works on any PC; see `docs/xr.md` (`?vr=emulate` / `?vr=off`).
 * Building edits on Tier 2 switch the wind to Tier 3 automatically (the precomputed CFD only exists for the stored
   layouts), so the wind always matches the city on screen.
 

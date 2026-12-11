@@ -14,6 +14,7 @@ wind tier produced it (Tier 3 synthetic · Tier 2 FluidX3D · Tier 1 lbmpy).
 | GPU-CUDA-Flocking — https://github.com/LinDadaism/GPU-CUDA-Flocking | Scattered vs coherent grid comparison method | check | Reference only (bench method) |
 | three.js — https://github.com/mrdoob/three.js | Viewer, editor, XR | MIT | npm dependency; OrbitControls, TransformControls, VRButton from `three/examples/jsm`; controller-grab pattern adapted from the `webxr_xr_dragging` example (MIT) |
 | webgl-wind — https://github.com/mapbox/webgl-wind | Fading particle-trail idea | ISC | Idea only; the trail shader in `viewer/src/layers/tracers.js` is written fresh |
+| IWER + @iwer/devui (Meta) — https://github.com/meta-quest/immersive-web-emulation-runtime | WebXR emulation without a headset | MIT | npm dependencies (2.9.2, pinned); loaded lazily by `viewer/src/xr-emulator.js` only when no native VR is available |
 | matplotlib viridis colour map | Wind slice colours | CC0 | Control points sampled into `viewer/src/colormap.js` |
 | Immersive Web Emulator — https://github.com/meta-quest/immersive-web-emulator | XR testing | MIT | Browser extension only |
 | RP-A* paper — https://isprs-archives.copernicus.org/articles/XLIX-B4-2026/453/2026/ | Planner cost design (direction-dependent wind risk) | Open access | Cited in `engine/planner/astar.py` |

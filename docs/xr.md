@@ -1,9 +1,25 @@
-# WebXR drone's-eye view (P11) - manual steps
+# WebXR drone's-eye view (P11)
 
-What is built (and unit-tested without a headset): `viewer/src/xr.js` + `viewer/src/rig.js`.
-`renderer.xr` is enabled, a `VRButton` sits in the HUD, the camera lives in a dolly group that rides the selected
-drone with smoothed position and heading, and controllers can grab buildings.
-What cannot be checked on a Mac and needs a human: entering an immersive session. Use the **Immersive Web Emulator**.
+What is built: `viewer/src/xr.js` + `viewer/src/rig.js`. `renderer.xr` is enabled, a `VRButton` sits in the HUD,
+the camera lives in a dolly group that rides the selected drone with smoothed position and heading, and controllers
+can grab buildings.
+
+## No headset needed: built-in Meta emulator (IWER)
+The viewer ships Meta's **Immersive Web Emulation Runtime** (`iwer`, MIT) and its **DevUI** (`@iwer/devui`, MIT),
+wired in `viewer/src/xr-emulator.js`. On load, the page asks the browser whether real VR (`immersive-vr`) is
+supported. If not (any normal PC), it installs an emulated **Meta Quest 3** and the HUD button reads
+**ENTER VR** instead of "VR NOT SUPPORTED". A real headset is always used as is.
+
+* URL overrides: `http://127.0.0.1:8080/?vr=emulate` forces the emulator, `?vr=off` disables it.
+* Both packages are loaded only when emulating (separate lazy chunks), so normal start-up is unchanged.
+* While in VR, Meta's DevUI shows a toolbar (top) and a panel per controller (left / right): position, rotation,
+  thumbstick, **Trig** (trigger = select), **Grip** (squeeze) and buttons, plus 3D handles to move each controller.
+  The toolbar's gamepad icon switches to a play mode with mouse-look and keyboard shortcuts.
+* The drone you ride is hidden while you are in VR (its 4x-size rotors would fill the view), and leaving VR
+  restores the desktop camera exactly where it was.
+* Verified in Chromium with no headset: ENTER VR starts a session, the rig rides drone 0, the right controller's
+  squeeze switches to the next drone, EXIT VR restores the desktop view and the panels. Grabbing a building with the
+  emulated trigger was not exercised in that test.
 
 ## Controls inside XR
 | Input | Action |
@@ -14,7 +30,9 @@ What cannot be checked on a Mac and needs a human: entering an immersive session
 | trigger (select) pointing at a building | grab it (it follows the controller); release to drop |
 | release | `edit_building` is sent with the new x,y (size unchanged, snapped to 1 m). Rejected edits snap back and toast the reason |
 
-## Steps with the Immersive Web Emulator (Chrome, Windows laptop)
+## Alternative: the Immersive Web Emulator browser extension (Chrome)
+Not needed any more (the emulator is built in, above); kept for testing other WebXR pages. With the extension active,
+open the page with `?vr=off` so the built-in emulator stays out of its way.
 1. Install **Immersive Web Emulator** (Meta) from the Chrome Web Store (Brave usually works; use Chrome if the tab does not appear).
 2. **Sanity check the emulator first** on three.js's own example, https://threejs.org/examples/#webxr_xr_dragging :
    open DevTools (F12) -> the **Immersive Web Emulator** tab -> pick *Meta Quest 3* -> press **Enter VR** on the page.
@@ -39,12 +57,11 @@ What cannot be checked on a Mac and needs a human: entering an immersive session
 ## If something is off
 | Symptom | Likely cause / fix |
 |---------|-------------------|
-| HUD says "VR NOT SUPPORTED" | no WebXR in this browser/profile, or the emulator is off: enable the extension, reload, try Chrome |
+| HUD says "VR NOT SUPPORTED" | the built-in emulator did not load (see the browser console: "IWER emulation failed"), or the page was opened with `?vr=off` |
 | Emulator tab missing in DevTools | page does not expose `navigator.xr` yet: reload with DevTools open; test on threejs.org first |
 | Grabbed building jumps / wrong place | only x,y are used; z of the controller is ignored by design. Check `grabToBuilding` in `viewer/src/editor-logic.js` (unit-tested) |
 | Motion feels jerky | tune `tau`/`headingTau` in `viewer/src/rig.js` (`DroneRig`, unit-tested: monotone, no overshoot) |
 
-## Headless verification already done on the Mac
-`viewer` builds; `npm test` runs `tests/rig.test.js` (smoothing, shortest-way heading, drone cycling) and
-`tests/editor-logic.test.js` (grab/transform maths); the built page loads in a browser, the XR button reports
-"VR NOT SUPPORTED" where WebXR is absent (expected on a desktop browser without the emulator).
+## Automated checks
+`npm test` runs `tests/rig.test.js` (smoothing, shortest-way heading, drone cycling), `tests/editor-logic.test.js`
+(grab/transform maths) and `tests/xr-emulator.test.js` (when to emulate: no native VR -> emulate; `?vr=` overrides).

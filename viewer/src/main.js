@@ -52,7 +52,10 @@ const net = new Net({
 
 const editor = new Editor({ camera, dom: canvas, scene, world, orbit, net, toast, onPending: (p) => { setBanner(p); } });
 const xr = setupXR({ renderer, scene, camera, world, drones, net, toast, getSnapshot: () => snap, slot: $('xr-slot'),
-                     onRide: (i) => toast(`riding drone ${i}`, 'info', 1500) });
+                     onRide: (i) => toast(`riding drone ${i}`, 'info', 1500),
+                     onReady: (info) => {
+                       if (info.emulated) $('xr-help').textContent = 'No headset found: VR is emulated (Meta IWER, Quest 3). Enter VR, then use the emulator panel to move the headset and controllers. Squeeze: next/prev drone · Trigger: grab a building';
+                     } });
 pilot = setupPilot({ scene, camera, orbit, canvas, net, drones, editor, toast, getSnapshot: () => snap });
 
 function onHello(h) {
