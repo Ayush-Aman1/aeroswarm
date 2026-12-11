@@ -448,8 +448,50 @@ def make_app(service: Service, start_loop: bool = True) -> web.Application:
     return app
 
 
+def process_alive(pid: int) -> bool:
+    """True while process `pid` runs. On Windows via OpenProcess/WaitForSingleObject: os.kill(pid, 0) would
+    *terminate* the process there (signal 0 maps to TerminateProcess)."""
+    import os
+    import sys
+    if sys.platform == "win32":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        SYNCHRONIZE, WAIT_TIMEOUT = 0x00100000, 0x102
+        h = k32.OpenProcess(SYNCHRONIZE, False, int(pid))
+        if not h:
+            return False                                   # gone (or not ours to watch)
+        try:
+            return k32.WaitForSingleObject(h, 0) == WAIT_TIMEOUT
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(int(pid), 0)                               # POSIX: signal 0 only checks existence
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def watch_parent(pid: int, interval_s: float = 1.0) -> None:
+    """Exit the whole service when process `pid` ends: demo.ps1 passes its own PID, so closing the demo window
+    (even with the X button, which skips its cleanup) stops the server and frees the port."""
+    import os
+    import threading
+
+    def loop():
+        while process_alive(pid):
+            time.sleep(interval_s)
+        log.warning("parent process %d ended: shutting down the service", pid)
+        os._exit(0)
+
+    threading.Thread(target=loop, name="parent-watch", daemon=True).start()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--parent-pid", type=int, default=None,
+                    help="exit when this process ends (demo.ps1 passes its own PID so closing it frees the port)")
     ap.add_argument("--scenario", default=str(ROOT / "scenarios/block_small.json"))
     ap.add_argument("--wind", default="synthetic", help="synthetic | fluidx3d | lbmpy")
     ap.add_argument("--host", default="127.0.0.1")
@@ -459,6 +501,8 @@ def main(argv=None):
     ap.add_argument("--wind-cfg", default=None, help="JSON dict of adapter options")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    if a.parent_pid:
+        watch_parent(a.parent_pid)
     t0 = time.perf_counter()
     sc = load_scenario(a.scenario)
     svc = Service(sc, a.wind, a.tracers, a.hz, wind_cfg=json.loads(a.wind_cfg) if a.wind_cfg else None)

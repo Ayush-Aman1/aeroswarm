@@ -277,3 +277,19 @@ def test_tier2_mask_follows_the_simulated_layout():
     w.reset(moved, sc.inflow)
     assert not w.covers(moved) and w.covers(sc.layout)
     assert np.linalg.norm(to_numpy(w.sample(np.array([[b.x + b.w + 5, b.y + b.d / 2, 10.0]])))) == 0.0
+
+
+def test_process_alive_tracks_a_real_process_without_killing_it():
+    """The --parent-pid watchdog's liveness check (os.kill(pid, 0) would terminate the process on Windows)."""
+    import os
+    import subprocess
+    import sys
+    from service.server import process_alive
+    assert process_alive(os.getpid())
+    child = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(30)"])
+    try:
+        assert process_alive(child.pid)
+        assert child.poll() is None                       # checking did not kill it
+    finally:
+        child.kill(); child.wait()
+    assert not process_alive(child.pid)
