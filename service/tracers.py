@@ -1,4 +1,4 @@
-"""Wind tracers: advected by WindSource.sample with RK2, respawned at the upstream (inflow) boundary."""
+"""Wind tracers: advected by WindSource.sample (forward Euler), respawned at the upstream (inflow) boundary."""
 from __future__ import annotations
 
 import numpy as np
@@ -42,9 +42,11 @@ class Tracers:
 
     def step(self, wind, dt: float) -> None:
         p = xp.asarray(self.pos)
+        # Forward Euler: one wind query per step for all tracers (RK2 needed two). A step moves a tracer
+        # |u| dt ~ 0.4 m, far below the 2 m wind grid, so the paths look the same, and on Tier 3 each query of
+        # 8,000 points costs several ms of the 50 ms tick budget.
         k1 = wind.sample(p)
-        k2 = wind.sample(p + dt * k1)
-        p = p + 0.5 * dt * (k1 + k2)
+        p = p + dt * k1
         self.pos = to_numpy(p).astype(np.float32)
         speed = np.linalg.norm(to_numpy(k1), axis=1)
         self.age += dt

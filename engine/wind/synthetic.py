@@ -49,6 +49,12 @@ class _Frame:
         self.L = abs(b.w * self.c) + abs(b.d * self.s_)
         self.W = abs(b.w * self.s_) + abs(b.d * self.c)
         self.Uh = float(log_law(b.h, inflow.speed_ms, inflow.roughness))
+        # world-frame xy box around the gust zone (s in [L/2, L/2 + 5h], |t| < W + 10): a cheap prefilter for
+        # _dynamic, a superset of its exact selection, so results are unchanged
+        corners = [(s, t) for s in (self.L / 2, self.L / 2 + WAKE_LEN_H * b.h) for t in (-(self.W + 10), self.W + 10)]
+        wx = [b.cx + s * self.c - t * self.s_ for s, t in corners]
+        wy = [b.cy + s * self.s_ + t * self.c for s, t in corners]
+        self.gust_box = (min(wx) - 1e-6, max(wx) + 1e-6, min(wy) - 1e-6, max(wy) + 1e-6)
 
     def st(self, X, Y):
         dx, dy = X - self.b.cx, Y - self.b.cy
@@ -174,17 +180,24 @@ class SyntheticWind(WindSourceBase):
     def _dynamic(self, P: np.ndarray) -> np.ndarray:
         """Time-varying wake gust at points P [N,3] (numpy float64) -> [N,3]."""
         out = np.zeros_like(P)
+        X, Y, Z = P[:, 0], P[:, 1], P[:, 2]
         for fr in self._frames:
             b = fr.b
-            s, t = fr.st(P[:, 0], P[:, 1])
-            sd = s - fr.L / 2
-            sel = (sd > 0) & (sd < WAKE_LEN_H * b.h) & (np.abs(t) < fr.W + 10) & (P[:, 2] < 1.6 * b.h)
-            if not sel.any():
+            x0, x1, y0, y1 = fr.gust_box
+            cand = np.nonzero((X >= x0) & (X <= x1) & (Y >= y0) & (Y <= y1) & (Z < 1.6 * b.h))[0]
+            if cand.size == 0:
                 continue
-            env = fr.wake_envelope(s[sel], t[sel], P[sel, 2])
+            s, t = fr.st(X[cand], Y[cand])
+            sd = s - fr.L / 2
+            keep = (sd > 0) & (sd < WAKE_LEN_H * b.h) & (np.abs(t) < fr.W + 10)
+            if not keep.any():
+                continue
+            sel = cand[keep]
+            s, t, sd = s[keep], t[keep], sd[keep]
+            env = fr.wake_envelope(s, t, Z[sel])
             f = STROUHAL * fr.Uh / fr.W
             lam = CONVECT * fr.Uh / f
-            phase = 2 * np.pi * (f * self.time_s - sd[sel] / lam)
+            phase = 2 * np.pi * (f * self.time_s - sd / lam)
             v_t = VORTEX_AMP * fr.Uh * env * np.sin(phase)
             v_s = 0.1 * fr.Uh * env * np.cos(phase)
             out[sel, 0] += v_s * fr.c - v_t * fr.s_
